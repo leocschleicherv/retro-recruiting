@@ -1,0 +1,199 @@
+retro-recruiting/
+│
+├── prisma/
+│   └── schema.prisma
+│
+├── pages/
+│   ├── index.tsx
+│   ├── login.tsx
+│   ├── admin.tsx
+│   ├── teams.tsx
+│   ├── recruits.tsx
+│   ├── api/
+│   │   ├── auth/[...nextauth].ts
+│   │   ├── recruits.ts
+│   │   ├── commit.ts
+│   │   ├── transfer.ts
+│   │   └── teams.ts
+│
+├── components/
+│   ├── RecruitCard.tsx
+│   ├── TeamCard.tsx
+│   └── AdminButtons.tsx
+│
+├── lib/
+│   └── prisma.ts
+│
+├── public/logos/
+│   └── fbs/
+│
+├── styles/
+│   └── globals.css
+│
+├── package.json
+└── README.md
+npx create-next-app retro-recruiting
+cd retro-recruiting
+npm install prisma @prisma/client next-auth bcrypt
+npx prisma init
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model User {
+  id    String @id @default(uuid())
+  name  String
+  email String @unique
+  role  Role   @default(USER)
+}
+
+model Team {
+  id             Int      @id @default(autoincrement())
+  name           String
+  logo           String
+  classPoints    Int      @default(0)
+  classGrade     String   @default("F")
+  recruits       Recruit[]
+}
+
+model Recruit {
+  id        Int    @id @default(autoincrement())
+  name      String
+  age       Int
+  height    Int
+  weight    Int
+  stars     Int
+  birthplace String
+  committed Boolean @default(false)
+  teamId    Int?
+  team      Team?  @relation(fields: [teamId], references: [id])
+}
+
+enum Role {
+  USER
+  MOD
+  ADMIN
+}
+npx prisma migrate dev --name init
+import { PrismaClient } from "@prisma/client"
+
+const globalForPrisma = global as unknown as { prisma: PrismaClient }
+
+export const prisma =
+  globalForPrisma.prisma || new PrismaClient()
+
+if (process.env.NODE_ENV !== "production")
+  globalForPrisma.prisma = prisma
+import { prisma } from "@/lib/prisma"
+
+export default async function handler(req, res) {
+  if (req.method === "POST") {
+    const recruit = await prisma.recruit.create({
+      data: req.body
+    })
+    return res.json(recruit)
+  }
+
+  const recruits = await prisma.recruit.findMany({
+    include: { team: true }
+  })
+  res.json(recruits)
+}
+import { prisma } from "@/lib/prisma"
+
+const STAR_POINTS = { 5: 100, 4: 75, 3: 50, 2: 25, 1: 10 }
+
+export default async function handler(req, res) {
+  const { recruitId, teamId } = req.body
+
+  await prisma.recruit.update({
+    where: { id: recruitId },
+    data: { committed: true, teamId }
+  })
+
+  const recruits = await prisma.recruit.findMany({
+    where: { teamId, committed: true }
+  })
+
+  const points = recruits.reduce(
+    (sum, r) => sum + STAR_POINTS[r.stars],
+    0
+  )
+
+  const grade =
+    points >= 800 ? "A+" :
+    points >= 700 ? "A" :
+    points >= 600 ? "A-" :
+    points >= 500 ? "B+" :
+    points >= 400 ? "B" :
+    points >= 300 ? "B-" :
+    points >= 200 ? "C" :
+    points >= 100 ? "D" : "F"
+
+  await prisma.team.update({
+    where: { id: teamId },
+    data: { classPoints: points, classGrade: grade }
+  })
+
+  res.json({ success: true })
+}
+export default function RecruitCard({ recruit }) {
+  return (
+    <div className="border p-3 rounded">
+      <h3 className="font-bold">{recruit.name}</h3>
+      <p>{'⭐'.repeat(recruit.stars)}</p>
+      <p>{recruit.height}cm • {recruit.weight}lbs</p>
+      <p>{recruit.birthplace}</p>
+    </div>
+  )
+}
+export default function AdminButtons({ recruit, teams }) {
+  return (
+    <select
+      onChange={e =>
+        fetch("/api/commit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            recruitId: recruit.id,
+            teamId: Number(e.target.value)
+          })
+        })
+      }
+    >
+      <option>Assign Team</option>
+      {teams.map(t => (
+        <option key={t.id} value={t.id}>{t.name}</option>
+      ))}
+    </select>
+  )
+}
+import { useEffect, useState } from "react"
+
+export default function Home() {
+  const [recruits, setRecruits] = useState([])
+
+  useEffect(() => {
+    fetch("/api/recruits")
+      .then(res => res.json())
+      .then(setRecruits)
+  }, [])
+
+  return (
+    <div className="p-6">
+      <h1 className="text-3xl font-bold mb-4">Freshman Recruits</h1>
+
+      <div className="grid md:grid-cols-3 gap-4">
+        {recruits.map(r => (
+          <div key={r.id}>{r.name}</div>
+        ))}
+      </div>
+    </div>
+  )
+}
+npm run dev
